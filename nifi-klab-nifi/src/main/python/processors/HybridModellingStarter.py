@@ -76,6 +76,7 @@ class HybridModellingStarter(FlowFileTransform):
         self.eo_type = PropertyDescriptor(
             name = "EO Type",
             description = "EO Type: IUCN GET or EUNIS",
+            allowable_values = ["GET", "EUNIS"],
             validators=[StandardValidators.NON_EMPTY_VALIDATOR],
             required=False
         )
@@ -86,6 +87,14 @@ class HybridModellingStarter(FlowFileTransform):
                         "May be provided as a FlowFile attribute named year.",
             validators=[StandardValidators.NON_EMPTY_VALIDATOR],
             required=False
+        )
+
+        self.validation_type = PropertyDescriptor(
+            name = "Validation Type",
+            description = "Offsite or Onsite Validation while generating the confusion matrix",
+            allowable_values = ["Offsite", "Onsite"],
+            required = False,
+            default_value = "Onsite" # Following the RDM API, by default, it's onsite validation
         )
 
         self.typology_level = PropertyDescriptor(
@@ -112,7 +121,7 @@ class HybridModellingStarter(FlowFileTransform):
             sensitive=True # Sensitive Field
         )
 
-        self.descriptors = [self.bbox, self.eo_type, self.year, self.typology_level, self.oidc_client_id, self.oidc_client_secret]
+        self.descriptors = [self.bbox, self.eo_type, self.year, self.typology_level, self.validation_type, self.oidc_client_id, self.oidc_client_secret]
 
     def getPropertyDescriptors(self):
         return self.descriptors
@@ -390,6 +399,7 @@ class HybridModellingStarter(FlowFileTransform):
                                         asset_hrefs: List[str],
                                         eo_type:str,
                                         geometry:str,
+                                        validation_type:str,
                                         collection_id:str=RDM_COLLECTION_ID,
                                         output_excel_file_path:str="file.xlsx",
                                         output_parquet_file_path:str="file.parquet",
@@ -413,13 +423,16 @@ class HybridModellingStarter(FlowFileTransform):
             "collectionId": collection_id,
             "stacTifUrls": asset_hrefs,
             "eoType": eo_type,
-            "polygonGeoJson": geometry
+            "polygonGeoJson": geometry,
+            "pointsValidationType": validation_type
         }
 
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {access_token}"
         }
+
+        self.logger.info("Making the RDM Confusion Matrix Generation Request from RDM for " + validation_type + "Validation")
 
         response = requests.put(url, json=payload, headers=headers)
         self.logger.info(str(payload))
@@ -764,6 +777,9 @@ class HybridModellingStarter(FlowFileTransform):
             self.logger.error("eo_type should be one of EUNIS or GET")
             return FlowFileTransformResult(relationship="failure")
 
+        validation_type = context.getProperty(self.validation_type).getValue()
+        self.logger.info("Starting Hybrid Modelling with " + validation_type + " Validation")
+
         requested_year = context.getProperty(self.year).getValue()
         if requested_year is None or not str(requested_year).strip():
             requested_year = flowfile.getAttribute("year")
@@ -947,6 +963,7 @@ class HybridModellingStarter(FlowFileTransform):
                                 ml_item_hrefs ,
                                 eo_type,
                                 json.dumps(geojson),
+                                validation_type,
                                 RDM_COLLECTION_ID,
                                 "excel/ml_confusion_matrix.xlsx",
                                 "parquet/ml_parquet.parquet",
@@ -969,6 +986,7 @@ class HybridModellingStarter(FlowFileTransform):
                         rb_item_hrefs ,
                         eo_type,
                         json.dumps(geojson),
+                        validation_type,
                         RDM_COLLECTION_ID,
                         "excel/rb_confusion_matrix.xlsx",
                         "parquet/rb_parquet.parquet",
